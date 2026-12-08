@@ -8,10 +8,13 @@
             [jaal-oracle.generators :as g]
             [jaal.centrality :as cent]
             [jaal.community :as comm]
+            [jaal.core :as jaal]
             [jaal.health :as health])
-  (:import [org.jgrapht.alg.clustering UndirectedModularityMeasurer]
+  (:import [org.jgrapht GraphMetrics]
+           [org.jgrapht.alg.clustering UndirectedModularityMeasurer]
            [org.jgrapht.alg.scoring BetweennessCentrality ClosenessCentrality
-            ClusteringCoefficient EdgeBetweennessCentrality HarmonicCentrality PageRank]
+            ClusteringCoefficient EdgeBetweennessCentrality EigenvectorCentrality
+            HarmonicCentrality KatzCentrality PageRank]
            [org.jgrapht.alg.shortestpath GraphMeasurer]))
 
 (defspec pagerank-matches-jgrapht 60
@@ -20,6 +23,28 @@
           j-pr  (cent/pagerank gr {:damping 0.85 :max-iterations 200 :tolerance 1e-10})
           jg-pr (into {} (.getScores (PageRank. jg 0.85 200 1e-10)))]
       (bridge/maps-approx= j-pr jg-pr 1e-4))))
+
+(defspec eigenvector-centrality-matches-jgrapht 60
+  ;; Connected non-bipartite graphs have a unique Perron-Frobenius principal eigenvector
+  (prop/for-all [gr (g/gen-connected-undirected 3 14 25 (gen/return 1))]
+    (let [;; Add a triangle on {0,1,2} to guarantee aperiodicity & unique convergence
+          gr+   (-> gr
+                    (jaal/add-edge 0 1 1)
+                    (jaal/add-edge 1 2 1)
+                    (jaal/add-edge 0 2 1))
+          jg    (bridge/jaal->jgrapht gr+)
+          j-ev  (cent/eigenvector gr+ {:max-iterations 400 :tolerance 1e-10})
+          jg-ev (into {} (.getScores (EigenvectorCentrality. jg 400 1e-10)))]
+      (bridge/maps-approx= j-ev jg-ev 1e-4))))
+
+(defspec katz-centrality-matches-jgrapht 60
+  (prop/for-all [gr (gen/bind (gen/elements [:directed :undirected])
+                              #(g/gen-simple-graph % 2 14 28 (gen/return 1)))]
+    (let [jg    (bridge/jaal->jgrapht gr)
+          ;; alpha = 0.04 < 1 / max_degree ensures strict spectral convergence
+          j-kz  (cent/katz gr {:alpha 0.04 :beta 1.0 :max-iterations 300 :tolerance 1e-10 :normalized? false})
+          jg-kz (into {} (.getScores (KatzCentrality. jg 0.04 300 1e-10)))]
+      (bridge/maps-approx= j-kz jg-kz 1e-4))))
 
 (defspec closeness-and-harmonic-match-jgrapht 60
   (prop/for-all [gr (g/gen-connected-undirected 2 14 25 (gen/choose 1 15))]
@@ -71,11 +96,15 @@
           jg-lcc (into {} (.getScores jg-cc))
           jg-tr  (.getGlobalClusteringCoefficient jg-cc)
           j-tr   (comm/transitivity gr)
+          j-tri  (comm/count-triangles gr)
+          jg-tri (GraphMetrics/getNumberOfTriangles jg)
           part   (comm/leiden gr {:seed 42})
           j-mod  (comm/modularity gr part)
           jg-mod (.modularity (UndirectedModularityMeasurer. jg)
                               (vec (vals (:communities part))))]
       (and (bridge/maps-approx= j-lcc jg-lcc 1e-6)
+           (= j-tri jg-tri)
+           (= (* 3 j-tri) (reduce + 0 (vals (comm/triangles-per-node gr))))
            (bridge/approx= (comm/average-clustering-coefficient gr)
                            (.getAverageClusteringCoefficient jg-cc) 1e-6)
            ;; JGraphT returns NaN when there are 0 connected triplets; jaal returns 0.0

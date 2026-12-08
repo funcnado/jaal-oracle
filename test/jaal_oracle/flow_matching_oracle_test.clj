@@ -1,7 +1,8 @@
 (ns jaal-oracle.flow-matching-oracle-test
   "Differential oracle tests comparing `jaal.flow` and `jaal.matching` against
    JGraphT 1.5.3."
-  (:require [clojure.test.check.clojure-test :refer [defspec]]
+  (:require [clojure.set :as set]
+            [clojure.test.check.clojure-test :refer [defspec]]
             [clojure.test.check.generators :as gen]
             [clojure.test.check.properties :as prop]
             [jaal-oracle.bridge :as bridge]
@@ -36,6 +37,28 @@
       (and (bridge/approx= j-ek jg-ek)
            (bridge/approx= j-din jg-di)
            (bridge/approx= j-pr jg-pr)))))
+
+(defspec s-t-min-cut-matches-jgrapht 80
+  (prop/for-all [gr (gen/bind (gen/elements [:directed :undirected])
+                              #(g/gen-simple-graph % 2 14 35 (gen/choose 1 25)))]
+    (let [jg    (bridge/jaal->jgrapht gr)
+          s     0
+          t     (dec (jaal/order gr))
+          cut   (flow/s-t-min-cut gr s t)
+          s-set (:source-side cut)
+          t-set (:sink-side cut)
+          jg-c  (.calculateMinCut (EdmondsKarpMFImpl. jg) s t)
+          cap-sum (reduce + 0
+                          (for [u s-set
+                                [v w] (get-in gr [:out-edges u])
+                                :when (contains? t-set v)]
+                            w))]
+      (and (contains? s-set s)
+           (contains? t-set t)
+           (empty? (set/intersection s-set t-set))
+           (= (set/union s-set t-set) (set (keys (:nodes gr))))
+           (bridge/approx= (:cut-value cut) jg-c)
+           (bridge/approx= cap-sum jg-c)))))
 
 (defspec stoer-wagner-global-min-cut-matches-jgrapht 60
   (prop/for-all [gr (g/gen-connected-undirected 2 14 25 (gen/choose 1 25))]
@@ -100,6 +123,30 @@
           j-nsx (:cost (flow/network-simplex jg))
           jg-c  (solve-jgrapht-mcf net)]
       (= j-ssp j-nsx jg-c))))
+
+(defspec network-simplex-cyclic-negative-costs-match-jgrapht 100
+  ;; Includes negative-cost cycles, antiparallel arcs, and zero-demand circulations
+  (prop/for-all [net (g/gen-balanced-flow-network 3 12 35 -20 20 false)]
+    (let [jg    (build-jaal-mcf net)
+          j-nsx (:cost (flow/network-simplex jg))
+          jg-c  (solve-jgrapht-mcf net)]
+      (= j-nsx jg-c))))
+
+(defspec max-flow-float-and-zero-capacities-match-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :directed 2 12 35
+                                        (gen/fmap #(/ (double %) 4.0) (gen/choose 0 40)))]
+    (let [jg    (bridge/jaal->jgrapht gr)
+          s     0
+          t     (dec (jaal/order gr))
+          j-ek  (:max-flow (flow/edmonds-karp gr s t))
+          j-din (:max-flow (flow/dinic gr s t))
+          j-pr  (:max-flow (flow/push-relabel gr s t))
+          jg-ek (.getMaximumFlowValue (EdmondsKarpMFImpl. jg) s t)
+          jg-di (.getMaximumFlowValue (DinicMFImpl. jg) s t)
+          jg-pr (.getMaximumFlowValue (PushRelabelMFImpl. jg) s t)]
+      (and (bridge/approx= j-ek jg-ek 1e-4)
+           (bridge/approx= j-din jg-di 1e-4)
+           (bridge/approx= j-pr jg-pr 1e-4)))))
 
 (defspec hopcroft-karp-matches-jgrapht 80
   (prop/for-all [{:keys [graph left right]} (g/gen-bipartite 1 10 25 (gen/return 1))]

@@ -8,8 +8,10 @@
             [jaal.core :as jaal]
             [jaal.pathfinding :as pf])
   (:import [org.jgrapht.alg.cycle ChinesePostman]
-           [org.jgrapht.alg.lca BinaryLiftingLCAFinder]
-           [org.jgrapht.alg.shortestpath BellmanFordShortestPath BidirectionalDijkstraShortestPath
+           [org.jgrapht.alg.interfaces AStarAdmissibleHeuristic]
+           [org.jgrapht.alg.lca EulerTourRMQLCAFinder HeavyPathLCAFinder]
+           [org.jgrapht.alg.shortestpath AStarShortestPath BFSShortestPath
+            BellmanFordShortestPath BidirectionalDijkstraShortestPath
             DijkstraShortestPath FloydWarshallShortestPaths JohnsonShortestPaths
             NegativeCycleDetectedException SuurballeKDisjointShortestPaths YenKShortestPath]))
 
@@ -84,6 +86,19 @@
                              ns))
                    ns)))))
 
+(defspec floyd-warshall-and-johnson-negative-cycles-match-jgrapht 80
+  (prop/for-all [gr (g/gen-simple-graph :directed 2 10 22 (gen/choose -6 15))]
+    (let [jg      (bridge/jaal->jgrapht gr)
+          j-fw    (pf/floyd-warshall gr)
+          j-jn    (pf/johnson gr)
+          jg-neg? (try
+                    (.getPathWeight (JohnsonShortestPaths. jg) 0 0)
+                    false
+                    (catch NegativeCycleDetectedException _ true))]
+      (if jg-neg?
+        (and (= :negative-cycle j-fw) (= :negative-cycle j-jn))
+        (and (map? j-fw) (map? j-jn))))))
+
 (defspec yen-k-shortest-paths-match-jgrapht 60
   (prop/for-all [gr (g/gen-simple-graph :directed 3 10 25 (gen/choose 1 20))
                  k  (gen/choose 1 5)]
@@ -113,14 +128,19 @@
                (bridge/approx= j-sum jg-sum)))))))
 
 (defspec binary-lifting-lca-matches-jgrapht 60
+  ;; Cross-checked against EulerTourRMQLCAFinder & HeavyPathLCAFinder
+  ;; (JGraphT 1.5.3 BinaryLiftingLCAFinder has a bug on deep chains, e.g. returning 1 for LCA(6,5) on 0-5, 0-1-2-3-4-6)
   (prop/for-all [tree (g/gen-tree 2 20)]
     (let [jg     (bridge/jaal->jgrapht tree)
           j-lca  (pf/lca-preprocess tree 0)
-          jg-lca (BinaryLiftingLCAFinder. jg 0)
+          jg-rmq (EulerTourRMQLCAFinder. jg 0)
+          jg-hp  (HeavyPathLCAFinder. jg 0)
           ns     (keys (:nodes tree))]
       (every? (fn [u]
                 (every? (fn [v]
-                          (= (pf/lca j-lca u v) (.getLCA jg-lca u v)))
+                          (= (pf/lca j-lca u v)
+                             (.getLCA jg-rmq u v)
+                             (.getLCA jg-hp u v)))
                         ns))
               ns))))
 
@@ -131,3 +151,70 @@
           jg-cpp (.getCPPSolution (ChinesePostman.) jg)]
       (and (some? j-cpp)
            (bridge/approx= (:weight j-cpp) (.getWeight jg-cpp))))))
+
+(defspec unweighted-bfs-and-bidirectional-bfs-match-jgrapht 80
+  (prop/for-all [gr (gen/bind (gen/elements [:directed :undirected])
+                              #(g/gen-simple-graph % 2 16 35 (gen/return 1)))]
+    (let [jg      (bridge/jaal->jgrapht gr)
+          src     0
+          dst     (dec (jaal/order gr))
+          j-bfs   (pf/shortest-path-unweighted gr src dst)
+          j-bibfs (pf/bidirectional-bfs gr src dst)
+          jg-bfs  (.getPath (BFSShortestPath. jg) src dst)]
+      (if (nil? jg-bfs)
+        (and (nil? j-bfs) (nil? j-bibfs))
+        (let [expected-hops (.getLength jg-bfs)]
+          (and (some? j-bfs)
+               (some? j-bibfs)
+               (= (:weight j-bfs) expected-hops)
+               (= (:weight j-bibfs) expected-hops)
+               (= (dec (count (:nodes j-bfs))) expected-hops)
+               (= (dec (count (:nodes j-bibfs))) expected-hops)))))))
+
+(defspec a-star-with-admissible-heuristic-matches-jgrapht 80
+  (prop/for-all [[gr coords]
+                 (gen/bind
+                  (gen/elements [:directed :undirected])
+                  (fn [kind]
+                    (gen/bind
+                     (gen/choose 2 14)
+                     (fn [n]
+                       (gen/let [pts   (gen/vector (gen/tuple (gen/choose 0 20) (gen/choose 0 20)) n)
+                                 edges (gen/vector
+                                        (gen/tuple (gen/choose 0 (dec n))
+                                                   (gen/choose 0 (dec n))
+                                                   (gen/choose 0 10))
+                                        0 30)]
+                         (let [dist (fn [u v]
+                                      (let [[x1 y1] (nth pts u)
+                                            [x2 y2] (nth pts v)
+                                            dx (- x1 x2)
+                                            dy (- y1 y2)]
+                                        (Math/sqrt (+ (* dx dx) (* dy dy)))))
+                               g0   (reduce jaal/add-node
+                                            (if (= kind :directed) (jaal/directed) (jaal/undirected))
+                                            (range n))
+                               g1   (reduce (fn [acc [u v slack]]
+                                              (if (= u v)
+                                                acc
+                                                (jaal/add-edge acc u v (+ (dist u v) slack))))
+                                            g0
+                                            edges)]
+                           [g1 pts]))))))]
+    (let [jg    (bridge/jaal->jgrapht gr)
+          src   0
+          dst   (dec (jaal/order gr))
+          h-fn  (fn [u v]
+                  (let [[x1 y1] (nth coords u)
+                        [x2 y2] (nth coords v)
+                        dx (- x1 x2)
+                        dy (- y1 y2)]
+                    (Math/sqrt (+ (* dx dx) (* dy dy)))))
+          jg-h  (reify AStarAdmissibleHeuristic
+                  (getCostEstimate [_ u v] (double (h-fn u v))))
+          j-res (pf/a-star gr src dst h-fn)
+          jg-p  (.getPath (AStarShortestPath. jg jg-h) src dst)]
+      (if (nil? jg-p)
+        (nil? j-res)
+        (and (some? j-res)
+             (bridge/approx= (:weight j-res) (.getWeight jg-p) 1e-5))))))

@@ -7,6 +7,7 @@
             [jaal-oracle.bridge :as bridge]
             [jaal-oracle.generators :as g]
             [jaal.connectivity :as conn]
+            [jaal.core :as jaal]
             [jaal.mst :as mst])
   (:import [org.jgrapht.alg.connectivity BiconnectivityInspector ConnectivityInspector
             GabowStrongConnectivityInspector KosarajuStrongConnectivityInspector]
@@ -52,9 +53,13 @@
           j-deg  (conn/degeneracy gr)
           jg-cor (Coreness. jg)
           jg-cn  (into {} (.getScores jg-cor))
-          jg-deg (.getDegeneracy jg-cor)]
+          jg-deg (.getDegeneracy jg-cor)
+          k-val  (max 1 (quot jg-deg 2))
+          j-kc   (set (keys (:nodes (conn/k-core gr k-val))))
+          jg-kc  (set (for [[u c] jg-cn :when (>= c k-val)] u))]
       (and (= j-cn jg-cn)
-           (= j-deg jg-deg)))))
+           (= j-deg jg-deg)
+           (= j-kc jg-kc)))))
 
 (defspec kruskal-prim-boruvka-mst-match-jgrapht 80
   (prop/for-all [gr (g/gen-simple-graph :undirected 1 18 40 (gen/choose 1 50))]
@@ -71,3 +76,14 @@
            (= (count (:edges j-k)) (.size (.getEdges jg-k)))
            (= (count (:edges j-p)) (.size (.getEdges jg-p)))
            (= (count (:edges j-b)) (.size (.getEdges jg-b)))))))
+
+(defspec maximum-spanning-tree-matches-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :undirected 1 18 40 (gen/choose 1 50))]
+    (let [neg-gr (reduce (fn [acc [u v w]] (jaal/add-edge acc u v (- w)))
+                         (reduce jaal/add-node (jaal/undirected) (keys (:nodes gr)))
+                         (for [[u nbrs] (:out-edges gr) [v w] nbrs :when (< u v)] [u v w]))
+          jg-neg (bridge/jaal->jgrapht neg-gr)
+          j-max  (mst/maximum-spanning-tree gr)
+          jg-min (.getSpanningTree (KruskalMinimumSpanningTree. jg-neg))]
+      (and (bridge/approx= (:total-weight j-max) (- (.getWeight jg-min)))
+           (= (count (:edges j-max)) (.size (.getEdges jg-min)))))))
