@@ -1,0 +1,10 @@
+.cpcache/
+target/
+.nrepl-port
+.prepl-port
+.lsp/
+.clj-kondo/
+.calva/
+.vscode/
+.idea/
+*.iml

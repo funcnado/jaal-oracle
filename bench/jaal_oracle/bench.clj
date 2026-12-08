@@ -1,0 +1,230 @@
+(ns jaal-oracle.bench
+  "Repeatable head-to-head benchmark suite comparing Jaal against JGraphT 1.5.3
+   on identical deterministic graphs (same JVM).
+
+   Run all benchmarks:
+     clojure -M:bench
+
+   Filter by substring (case-insensitive):
+     clojure -M:bench dinic pagerank simplex"
+  (:require [clojure.string :as str]
+            [jaal.centrality :as cent]
+            [jaal.connectivity :as conn]
+            [jaal.core :as jaal]
+            [jaal.flow :as flow]
+            [jaal.generator.classic :as classic]
+            [jaal.mst :as mst]
+            [jaal.pathfinding :as pf]
+            [jaal.property :as prop]
+            [jaal.traversal :as trav])
+  (:import [java.util HashMap Iterator]
+           [java.util.function Function]
+           [org.jgrapht Graph]
+           [org.jgrapht.alg.connectivity GabowStrongConnectivityInspector]
+           [org.jgrapht.alg.flow DinicMFImpl EdmondsKarpMFImpl]
+           [org.jgrapht.alg.flow.mincost CapacityScalingMinimumCostFlow
+            MinimumCostFlowProblem$MinimumCostFlowProblemImpl]
+           [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
+           [org.jgrapht.alg.scoring PageRank]
+           [org.jgrapht.alg.shortestpath DijkstraShortestPath]
+           [org.jgrapht.alg.spanning KruskalMinimumSpanningTree PrimMinimumSpanningTree]
+           [org.jgrapht.graph DefaultDirectedWeightedGraph DefaultWeightedEdge SimpleWeightedGraph]
+           [org.jgrapht.traverse BreadthFirstIterator DepthFirstIterator TopologicalOrderIterator]))
+
+(defn- rng-next
+  ^long [^long s]
+  (bit-and (+ (* s 1103515245) 12345) 2147483647))
+
+(defn- lcg-edges
+  [cnt seed n no-self? fixed-w]
+  (loop [rem cnt
+         s0  (long seed)
+         acc (transient [])]
+    (if (zero? rem)
+      (persistent! acc)
+      (let [s1 (rng-next s0)
+            s2 (rng-next s1)
+            s3 (rng-next s2)
+            u  (mod s1 n)
+            v  (mod s2 n)
+            w  (if (nil? fixed-w) (inc (mod s3 100)) fixed-w)]
+        (if (and no-self? (= u v))
+          (recur (dec rem) s3 acc)
+          (recur (dec rem) s3 (conj! acc [u v w])))))))
+
+(defn- build-jgrapht
+  ^Graph [directed? edges]
+  (let [^Graph g (if directed?
+                   (DefaultDirectedWeightedGraph. DefaultWeightedEdge)
+                   (SimpleWeightedGraph. DefaultWeightedEdge))]
+    (doseq [[u v w] edges]
+      (.addVertex g u)
+      (.addVertex g v)
+      (let [e (or (.getEdge g u v) (.addEdge g u v))]
+        (when e (.setEdgeWeight g e (double w)))))
+    g))
+
+(defn- count-iter
+  ^long [^Iterator it]
+  (loop [c 0]
+    (if (.hasNext it)
+      (do (.next it) (recur (inc c)))
+      c)))
+
+(defn- gen-mcf-layered
+  [seed layers width]
+  (let [n (+ 2 (* layers width))
+        s-node 0
+        t-node (dec n)
+        [edges _]
+        (reduce
+         (fn [[acc st] [u v]]
+           (let [st1 (rng-next st)
+                 st2 (rng-next st1)]
+             [(conj acc [u v (+ 10 (mod st1 25)) (+ 1 (mod st2 20))]) st2]))
+         [[] (long seed)]
+         (concat
+          (for [j (range width)] [s-node (inc j)])
+          (for [l (range (dec layers))
+                j (range width)
+                dj [-1 0 1]
+                :let [nj (+ j dj)]
+                :when (<= 0 nj (dec width))]
+            [(+ 1 (* l width) j) (+ 1 (* (inc l) width) nj)])
+          (for [j (range width)] [(+ 1 (* (dec layers) width) j) t-node])))
+        amt   (* width 8)
+        nodes (-> (zipmap (range n) (repeat 0))
+                  (assoc s-node (- amt))
+                  (assoc t-node amt))]
+    {:nodes nodes :edges edges}))
+
+(defn- solve-jgrapht-mcf
+  [{:keys [nodes edges]}]
+  (let [g    (DefaultDirectedWeightedGraph. DefaultWeightedEdge)
+        caps (HashMap.)]
+    (doseq [[u _] nodes] (.addVertex g u))
+    (doseq [[u v cap cost] edges]
+      (let [e (.addEdge g u v)]
+        (.setEdgeWeight g e (double cost))
+        (.put caps e (int cap))))
+    (let [sup-fn (reify Function (apply [_ v] (int (- (get nodes v 0)))))
+          low-fn (reify Function (apply [_ _] (int 0)))
+          cap-fn (reify Function (apply [_ e] (.get caps e)))
+          prob   (MinimumCostFlowProblem$MinimumCostFlowProblemImpl. g sup-fn cap-fn low-fn)]
+      (Math/round (.getCost (.getMinimumCostFlow (CapacityScalingMinimumCostFlow.) prob))))))
+
+(defn- bench-one
+  [f]
+  (let [w-end (+ (System/nanoTime) 500000000)]
+    (while (< (System/nanoTime) w-end) (f)))
+  (let [t-end (+ (System/nanoTime) 500000000)
+        [check times]
+        (loop [acc (transient []) last-r nil]
+          (let [t0 (System/nanoTime)]
+            (if (and (>= t0 t-end) (>= (count acc) 15))
+              [last-r (persistent! acc)]
+              (let [r  (f)
+                    t1 (System/nanoTime)]
+                (recur (conj! acc (- t1 t0)) r)))))
+        n-runs (count times)
+        sorted (sort times)]
+    [(/ (double (nth sorted (quot n-runs 2))) 1e6) check]))
+
+(defn -main
+  "Runs the Jaal vs JGraphT 1.5.3 benchmark suite."
+  [& args]
+  (let [filters    (map str/lower-case args)
+        edges-5k   (lcg-edges 20000 42 5000 true nil)
+        edges-2k   (lcg-edges 10000 42 2000 true nil)
+        edges-1k-u (lcg-edges 8000  42 1000 true nil)
+        edges-1k-d (lcg-edges 8000  42 1000 true 1)
+        dag-edges  (vec (for [[u v w] edges-2k
+                              :let [[a b] (if (< u v) [u v] [v u])]
+                              :when (< a b)]
+                          [a b w]))
+        flow-edges (vec (concat
+                         (for [j (range 20)] [0 (inc j) (+ 10 (mod (* 7 j) 20))])
+                         (for [l (range 9) j (range 20) dj [-1 0 1]
+                               :let [nj (+ j dj)]
+                               :when (<= 0 nj 19)]
+                           [(+ 1 (* l 20) j) (+ 1 (* (inc l) 20) nj) (+ 5 (mod (+ (* 3 l) (* 5 j) nj) 15))])
+                         (for [j (range 20)] [(+ 1 (* 9 20) j) 201 (+ 10 (mod (* 11 j) 20))])))
+        mcf-net    (gen-mcf-layered 42 8 15)
+        j-mcf      (let [g0 (reduce-kv (fn [g u d] (jaal/add-node g u d)) (jaal/directed) (:nodes mcf-net))]
+                     (reduce (fn [g [u v c k]] (jaal/add-edge g u v {:capacity c :cost k})) g0 (:edges mcf-net)))
+        grid-10x10 (classic/grid-2d 10 10)
+        grid-edges (vec (for [[u nbrs] (:out-edges grid-10x10) [v w] nbrs :when (< u v)] [u v w]))
+
+        j-2k       (jaal/from-edges :directed edges-2k)
+        jg-2k      (build-jgrapht true edges-2k)
+        j-dag      (jaal/from-edges :directed dag-edges)
+        jg-dag     (build-jgrapht true dag-edges)
+        j-1k-u     (jaal/from-edges :undirected edges-1k-u)
+        jg-1k-u    (build-jgrapht false edges-1k-u)
+        j-1k-d     (jaal/from-edges :directed edges-1k-d)
+        jg-1k-d    (build-jgrapht true edges-1k-d)
+        j-flow     (jaal/from-edges :directed flow-edges)
+        jg-flow    (build-jgrapht true flow-edges)
+        jg-grid    (build-jgrapht false grid-edges)
+
+        rows
+        [["from-edges (5k V, 20k E)"
+          #(jaal/edge-count (jaal/from-edges :directed edges-5k))
+          #(.size (.edgeSet (build-jgrapht true edges-5k)))]
+         ["bfs (2k V, 10k E)"
+          #(count (trav/bfs j-2k 0))
+          #(count-iter (BreadthFirstIterator. jg-2k 0))]
+         ["dfs (2k V, 10k E)"
+          #(count (trav/dfs j-2k 0))
+          #(count-iter (DepthFirstIterator. jg-2k 0))]
+         ["dijkstra (2k V, early hit)"
+          #(:weight (pf/dijkstra j-2k 0 1999))
+          #(long (.getWeight (.getPath (DijkstraShortestPath. jg-2k) 0 1999)))]
+         ["dijkstra-all (2k V, SSSP)"
+          #(count (pf/single-source-distances j-2k 0))
+          #(let [sp (.getPaths (DijkstraShortestPath. jg-2k) 0)]
+             (count (filter (fn [v] (Double/isFinite (.getWeight sp v))) (.vertexSet jg-2k))))]
+         ["scc (2k V, 10k E)"
+          #(count (conn/tarjan j-2k))
+          #(.size (.stronglyConnectedSets (GabowStrongConnectivityInspector. jg-2k)))]
+         ["topsort (2k V, 10k E DAG)"
+          #(count (trav/topological-sort j-dag))
+          #(count-iter (TopologicalOrderIterator. jg-dag))]
+         ["kruskal-mst (1k V, 8k E)"
+          #(:total-weight (mst/kruskal j-1k-u))
+          #(long (.getWeight (.getSpanningTree (KruskalMinimumSpanningTree. jg-1k-u))))]
+         ["prim-mst (1k V, 8k E)"
+          #(:total-weight (mst/prim j-1k-u))
+          #(long (.getWeight (.getSpanningTree (PrimMinimumSpanningTree. jg-1k-u))))]
+         ["edmonds-karp (202 V, ~600 E)"
+          #(:max-flow (flow/edmonds-karp j-flow 0 201))
+          #(long (.getMaximumFlowValue (EdmondsKarpMFImpl. jg-flow) 0 201))]
+         ["dinic (202 V, ~600 E)"
+          #(:max-flow (flow/dinic j-flow 0 201))
+          #(long (.getMaximumFlowValue (DinicMFImpl. jg-flow) 0 201))]
+         ["network-simplex (122 V, 336 E)"
+          #(:cost (flow/network-simplex j-mcf))
+          #(solve-jgrapht-mcf mcf-net)]
+         ["pagerank (1k V, 8k E, 20it)"
+          #(count (cent/pagerank j-1k-d {:damping 0.85 :max-iterations 20 :tolerance 1e-4}))
+          #(.size (.getScores (PageRank. jg-1k-d 0.85 20 1e-4)))]
+         ["planar? true (10x10 grid)"
+          #(prop/planar? grid-10x10)
+          #(.isPlanar (BoyerMyrvoldPlanarityInspector. jg-grid))]]
+        selected (cond->> rows
+                   (seq filters)
+                   (filter (fn [[label _ _]]
+                             (let [lc (str/lower-case label)]
+                               (some #(str/includes? lc %) filters)))))]
+    (println (str "\nJaal vs JGraphT 1.5.3 — Clojure " (clojure-version) " / JVM " (System/getProperty "java.version")))
+    (println (format "%-32s | %10s | %10s | %11s | %s" "Benchmark" "jaal (ms)" "JGraphT" "Ratio" "Checks"))
+    (println (apply str (repeat 88 "-")))
+    (doseq [[label fj fjg] selected]
+      (let [[tj cj]   (bench-one fj)
+            [tjg cjg] (bench-one fjg)
+            ratio     (if (<= tj tjg)
+                        (format "jaal %.2fx" (/ tjg tj))
+                        (format "JGT %.2fx" (/ tj tjg)))]
+        (println (format "%-32s | %10.3f | %10.3f | %11s | %s / %s"
+                         label tj tjg ratio cj cjg))
+        (flush)))))

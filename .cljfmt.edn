@@ -1,0 +1,3 @@
+{:paths         ["src" "test" "bench"]
+ :extra-indents {defspec [[:inner 0]]
+                 for-all [[:block 1]]}}

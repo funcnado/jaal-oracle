@@ -1,0 +1,44 @@
+name: Oracle Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  oracle:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Install Clojure CLI
+        uses: DeLaGuardo/setup-clojure@12.5
+        with:
+          cli: latest
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: clj-deps-${{ hashFiles('deps.edn') }}
+          restore-keys: clj-deps-
+
+      - name: Check formatting
+        run: clojure -M:format check
+
+      - name: Lint (clj-kondo)
+        run: clojure -M:lint
+
+      - name: Run JGraphT differential oracle suite
+        run: clojure -M:test

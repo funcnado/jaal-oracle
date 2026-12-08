@@ -1,0 +1,17 @@
+{:paths ["src"]
+ :deps  {org.clojure/clojure      {:mvn/version "1.12.2"}
+         io.github.funcnado/jaal  {:git/url "https://github.com/funcnado/jaal.git"
+                                   :git/sha "2a32132ba758710a3001b7fb9811f9c8feed84a6"}
+         org.jgrapht/jgrapht-core {:mvn/version "1.5.3"}}
+ :aliases
+ {:local  {:override-deps {io.github.funcnado/jaal {:local/root "../jaal"}}}
+  :test   {:extra-paths ["test"]
+           :extra-deps  {lambdaisland/kaocha    {:mvn/version "1.91.1392"}
+                         org.clojure/test.check {:mvn/version "1.1.1"}}
+           :main-opts   ["-m" "kaocha.runner"]}
+  :bench  {:extra-paths ["bench"]
+           :main-opts   ["-m" "jaal-oracle.bench"]}
+  :format {:deps      {dev.weavejester/cljfmt {:mvn/version "0.13.0"}}
+           :main-opts ["-m" "cljfmt.main"]}
+  :lint   {:extra-deps {clj-kondo/clj-kondo {:mvn/version "2026.12.01"}}
+           :main-opts  ["-m" "clj-kondo.main" "--lint" "src" "test" "bench"]}}}

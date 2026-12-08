@@ -1,0 +1,133 @@
+(ns jaal-oracle.pathfinding-oracle-test
+  "Differential oracle tests comparing `jaal.pathfinding` against JGraphT 1.5.3."
+  (:require [clojure.test.check.clojure-test :refer [defspec]]
+            [clojure.test.check.generators :as gen]
+            [clojure.test.check.properties :as prop]
+            [jaal-oracle.bridge :as bridge]
+            [jaal-oracle.generators :as g]
+            [jaal.core :as jaal]
+            [jaal.pathfinding :as pf])
+  (:import [org.jgrapht.alg.cycle ChinesePostman]
+           [org.jgrapht.alg.lca BinaryLiftingLCAFinder]
+           [org.jgrapht.alg.shortestpath BellmanFordShortestPath BidirectionalDijkstraShortestPath
+            DijkstraShortestPath FloydWarshallShortestPaths JohnsonShortestPaths
+            NegativeCycleDetectedException SuurballeKDisjointShortestPaths YenKShortestPath]))
+
+(defspec dijkstra-and-bidirectional-match-jgrapht 80
+  (prop/for-all [gr (gen/bind (gen/elements [:directed :undirected])
+                              #(g/gen-simple-graph % 2 15 35 (gen/choose 0 50)))]
+    (let [jg      (bridge/jaal->jgrapht gr)
+          src     0
+          dst     (dec (jaal/order gr))
+          j-dijk  (pf/dijkstra gr src dst)
+          j-bidir (pf/bidirectional-dijkstra gr src dst)
+          j-sssp  (pf/single-source-distances gr src)
+          jg-dijk (.getPath (DijkstraShortestPath. jg) src dst)
+          jg-bi   (.getPath (BidirectionalDijkstraShortestPath. jg) src dst)
+          jg-sp   (.getPaths (DijkstraShortestPath. jg) src)]
+      (and
+       ;; Point-to-point reachability & exact weight
+       (if (nil? jg-dijk)
+         (and (nil? j-dijk) (nil? j-bidir) (nil? jg-bi))
+         (and (some? j-dijk)
+              (some? j-bidir)
+              (bridge/approx= (:weight j-dijk) (.getWeight jg-dijk))
+              (bridge/approx= (:weight j-bidir) (.getWeight jg-bi))))
+       ;; Single-source distances match across every vertex
+       (every? (fn [v]
+                 (let [dw (.getWeight jg-sp v)]
+                   (if (Double/isFinite dw)
+                     (and (contains? j-sssp v)
+                          (bridge/approx= (get j-sssp v) dw))
+                     (not (contains? j-sssp v)))))
+               (keys (:nodes gr)))))))
+
+(defspec bellman-ford-and-negative-cycles-match-jgrapht 80
+  (prop/for-all [gr (g/gen-simple-graph :directed 2 12 28 (gen/choose -8 20))]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          src    0
+          dst    (dec (jaal/order gr))
+          j-bf   (pf/bellman-ford gr src dst)
+          j-neg? (pf/negative-cycle? gr src)
+          jg-res (try
+                   [:ok (.getPath (BellmanFordShortestPath. jg) src dst)]
+                   (catch NegativeCycleDetectedException _
+                     [:neg-cycle nil]))]
+      (if (= :neg-cycle (first jg-res))
+        (and (true? j-neg?) (= :negative-cycle j-bf))
+        (let [jg-path (second jg-res)]
+          (and (false? j-neg?)
+               (if (nil? jg-path)
+                 (nil? j-bf)
+                 (and (map? j-bf)
+                      (bridge/approx= (:weight j-bf) (.getWeight jg-path))))))))))
+
+(defspec floyd-warshall-and-johnson-match-jgrapht 60
+  (prop/for-all [gr (g/gen-dag 2 10 25 (gen/choose -10 20))]
+    (let [jg   (bridge/jaal->jgrapht gr)
+          j-fw (pf/floyd-warshall gr)
+          j-jn (pf/johnson gr)
+          jg-fw (FloydWarshallShortestPaths. jg)
+          jg-jn (JohnsonShortestPaths. jg)
+          ns    (keys (:nodes gr))]
+      (and (map? j-fw)
+           (map? j-jn)
+           (every? (fn [u]
+                     (every? (fn [v]
+                               (let [w-fw (.getPathWeight jg-fw u v)
+                                     w-jn (.getPathWeight jg-jn u v)]
+                                 (if (Double/isFinite w-fw)
+                                   (and (bridge/approx= (get j-fw [u v]) w-fw)
+                                        (bridge/approx= (get j-jn [u v]) w-jn))
+                                   (and (not (contains? j-fw [u v]))
+                                        (not (contains? j-jn [u v]))))))
+                             ns))
+                   ns)))))
+
+(defspec yen-k-shortest-paths-match-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :directed 3 10 25 (gen/choose 1 20))
+                 k  (gen/choose 1 5)]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          src    0
+          dst    (dec (jaal/order gr))
+          j-res  (pf/k-shortest-paths gr src dst k)
+          jg-res (.getPaths (YenKShortestPath. jg) src dst k)]
+      (and (= (count j-res) (.size jg-res))
+           (every? true?
+                   (map (fn [jp jgp]
+                          (bridge/approx= (:weight jp) (.getWeight jgp)))
+                        j-res jg-res))))))
+
+(defspec suurballe-edge-disjoint-paths-match-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :directed 3 12 30 (gen/choose 1 25))]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          src    0
+          dst    (dec (jaal/order gr))
+          j-res  (pf/suurballe gr src dst)
+          jg-res (.getPaths (SuurballeKDisjointShortestPaths. jg) src dst 2)]
+      (if (< (.size jg-res) 2)
+        (nil? j-res)
+        (let [j-sum  (reduce + 0 (map :weight j-res))
+              jg-sum (reduce + 0.0 (map #(.getWeight %) jg-res))]
+          (and (= 2 (count j-res))
+               (bridge/approx= j-sum jg-sum)))))))
+
+(defspec binary-lifting-lca-matches-jgrapht 60
+  (prop/for-all [tree (g/gen-tree 2 20)]
+    (let [jg     (bridge/jaal->jgrapht tree)
+          j-lca  (pf/lca-preprocess tree 0)
+          jg-lca (BinaryLiftingLCAFinder. jg 0)
+          ns     (keys (:nodes tree))]
+      (every? (fn [u]
+                (every? (fn [v]
+                          (= (pf/lca j-lca u v) (.getLCA jg-lca u v)))
+                        ns))
+              ns))))
+
+(defspec chinese-postman-matches-jgrapht 50
+  (prop/for-all [gr (g/gen-connected-undirected 2 10 14 (gen/choose 1 25))]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          j-cpp  (pf/chinese-postman gr)
+          jg-cpp (.getCPPSolution (ChinesePostman.) jg)]
+      (and (some? j-cpp)
+           (bridge/approx= (:weight j-cpp) (.getWeight jg-cpp))))))

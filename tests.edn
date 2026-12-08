@@ -1,0 +1,4 @@
+#kaocha/v1
+{:tests [{:id          :oracle
+          :test-paths  ["test"]
+          :ns-patterns ["^jaal-oracle\\..*-test$"]}]}
