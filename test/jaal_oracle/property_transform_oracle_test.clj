@@ -58,7 +58,7 @@
           jg-cn (.getChromaticNumber (BrownBacktrackColoring. jg))]
       (= j-cn jg-cn))))
 
-(defspec planarity-dmp-matches-boyer-myrvold 120
+(defspec planarity-left-right-matches-boyer-myrvold 120
   (prop/for-all [gr (g/gen-simple-graph :undirected 1 16 36 (gen/return 1))]
     (let [jg (bridge/jaal->jgrapht gr)]
       (= (property/planar? gr)
