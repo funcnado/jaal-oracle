@@ -1,7 +1,7 @@
 {:paths ["src"]
  :deps  {org.clojure/clojure      {:mvn/version "1.12.2"}
          io.github.funcnado/jaal  {:git/url "https://github.com/funcnado/jaal.git"
-                                   :git/sha "049c06745dab95671b3f30bdc366f6f83778ad51"}
+                                   :git/sha "a512ab53dbcedf6bdceeb13e0a04bc547038edb0"}
          org.jgrapht/jgrapht-core {:mvn/version "1.5.3"}}
  :aliases
  {:local  {:override-deps {io.github.funcnado/jaal {:local/root "../jaal"}}}

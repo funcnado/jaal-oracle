@@ -8,12 +8,12 @@ Keeping this suite in a dedicated companion repository keeps `jaal` **100% zero-
 
 | Test Namespace | Algorithms Cross-Checked Against JGraphT 1.5.3 |
 | :--- | :--- |
-| `jaal-oracle.pathfinding-oracle-test` | Dijkstra, Bidirectional Dijkstra, Single-Source Distances, Unweighted BFS & Bidirectional BFS, A* (with admissible Euclidean heuristic), Bellman-Ford (+ negative cycle detection), Floyd-Warshall, Johnson, Yen's K-Shortest Paths, Suurballe's Edge-Disjoint Paths, Binary-Lifting LCA, Chinese Postman |
-| `jaal-oracle.connectivity-mst-oracle-test` | Connected/Weakly-Connected Components, Tarjan & Kosaraju SCCs (`Gabow`/`Kosaraju`), Bridges & Articulation Points (`BiconnectivityInspector`), K-Core, Core Numbers & Degeneracy (`Coreness`), Kruskal / Prim / Borůvka MST, Maximum Spanning Tree |
+| `jaal-oracle.pathfinding-oracle-test` | Dijkstra, Bidirectional Dijkstra, Single-Source Distances, Unweighted BFS & Bidirectional BFS, A* (with admissible Euclidean heuristic), Bellman-Ford (+ negative cycle detection), Floyd-Warshall, Johnson, Yen's K-Shortest Paths, All Shortest Paths, All Simple Paths (`AllDirectedPaths`), Suurballe's Edge-Disjoint Paths, Binary-Lifting LCA, Chinese Postman |
+| `jaal-oracle.connectivity-mst-oracle-test` | Connected/Weakly-Connected Components, Tarjan & Kosaraju SCCs (`Gabow`/`Kosaraju`), SCC Condensation (`getCondensation`), Bridges, Articulation Points, Biconnected Components & Block-Cut Tree (`BiconnectivityInspector`), K-Core, Core Numbers & Degeneracy (`Coreness`), Kruskal / Prim / Borůvka MST, Maximum Spanning Tree |
 | `jaal-oracle.flow-matching-oracle-test` | Edmonds-Karp, Dinic, Push-Relabel, s-t Min-Cut (`MinimumSTCutAlgorithm`), Stoer-Wagner Global Min-Cut, Gomory-Hu All-Pairs Min-Cut (`GusfieldGomoryHuCutTree`), Min-Cost Flow (SSP & Network Simplex vs `CapacityScalingMinimumCostFlow`), Hopcroft-Karp, Hungarian Assignment, Edmonds' Blossom |
 | `jaal-oracle.property-transform-oracle-test` | Bipartiteness, Directed Cyclicity, Eulerian Circuits (`HierholzerEulerianCycle`), Chordality, Maximal Cliques & Max Clique (`PivotBronKerbosch`), Exact / DSatur / Greedy Coloring (`BrownBacktrackColoring`, `SaturationDegreeColoring`), Planarity, Planar Embedding & Euler's Formula (Left-Right vs `BoyerMyrvoldPlanarityInspector`), VF2 Isomorphism, Transitive Closure & Reduction, Line Graphs |
 | `jaal-oracle.analytics-oracle-test` | PageRank, Eigenvector, Katz, Closeness, Harmonic, Betweenness, Edge Betweenness, Diameter / Radius / Eccentricity (`GraphMeasurer`), Local & Global Clustering Coefficients, Transitivity, Triangle Counts (`GraphMetrics`), Modularity (`UndirectedModularityMeasurer`) |
-| `jaal-oracle.dag-traversal-oracle-test` | DAG Lowest Common Ancestors (`NaiveLCAFinder`), DAG Path Counting (`DagAllPathsCounter`), Topological Sort (`TopologicalOrderIterator`), BFS & DFS Reachability |
+| `jaal-oracle.dag-traversal-oracle-test` | DAG Lowest Common Ancestors (`NaiveLCAFinder`), DAG Path Counting (`DagAllPathsCounter`), DAG Shortest Path & Semiring Reliability, DAG Transitive Closure & Reduction, Topological Sort (`TopologicalOrderIterator`), BFS & DFS Reachability |
 
 ## Usage
 

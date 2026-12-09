@@ -10,7 +10,7 @@
   (:import [org.jgrapht.alg.cycle ChinesePostman]
            [org.jgrapht.alg.interfaces AStarAdmissibleHeuristic]
            [org.jgrapht.alg.lca EulerTourRMQLCAFinder HeavyPathLCAFinder]
-           [org.jgrapht.alg.shortestpath AStarShortestPath BFSShortestPath
+           [org.jgrapht.alg.shortestpath AStarShortestPath AllDirectedPaths BFSShortestPath
             BellmanFordShortestPath BidirectionalDijkstraShortestPath
             DijkstraShortestPath FloydWarshallShortestPaths JohnsonShortestPaths
             NegativeCycleDetectedException SuurballeKDisjointShortestPaths YenKShortestPath]))
@@ -218,3 +218,37 @@
         (nil? j-res)
         (and (some? j-res)
              (bridge/approx= (:weight j-res) (.getWeight jg-p) 1e-5))))))
+
+(defspec all-simple-paths-match-jgrapht 60
+  (prop/for-all [gr    (g/gen-simple-graph :directed 2 8 18 (gen/return 1))
+                 depth (gen/choose 1 6)]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          src    0
+          dst    (dec (jaal/order gr))
+          jg-adp (AllDirectedPaths. jg)
+          j-all  (set (pf/all-simple-paths gr src dst))
+          jg-all (set (map #(vec (.getVertexList %))
+                           (.getAllPaths jg-adp src dst true nil)))
+          j-bnd  (set (pf/all-simple-paths gr src dst {:max-depth depth}))
+          jg-bnd (set (map #(vec (.getVertexList %))
+                           (.getAllPaths jg-adp src dst true (Integer/valueOf (int depth)))))]
+      (and (= j-all jg-all)
+           (= j-bnd jg-bnd)))))
+
+(defspec all-shortest-paths-match-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :directed 2 8 18 (gen/choose 1 5))]
+    (let [jg      (bridge/jaal->jgrapht gr)
+          src     0
+          dst     (dec (jaal/order gr))
+          j-res   (pf/all-shortest-paths gr src dst)
+          jg-best (.getPath (DijkstraShortestPath. jg) src dst)]
+      (if (nil? jg-best)
+        (empty? j-res)
+        (let [best-w (.getWeight jg-best)
+              jg-all (.getAllPaths (AllDirectedPaths. jg) src dst true nil)
+              jg-opt (set (keep (fn [p]
+                                  (when (bridge/approx= (.getWeight p) best-w)
+                                    (vec (.getVertexList p))))
+                                jg-all))]
+          (and (= (set (map :nodes j-res)) jg-opt)
+               (every? #(bridge/approx= (:weight %) best-w) j-res)))))))

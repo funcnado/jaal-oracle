@@ -9,8 +9,10 @@
             [jaal.core :as jaal]
             [jaal.dag :as dag]
             [jaal.traversal :as trav])
-  (:import [org.jgrapht.alg.lca NaiveLCAFinder]
-           [org.jgrapht.alg.shortestpath DagAllPathsCounter]
+  (:import [org.jgrapht.alg TransitiveClosure TransitiveReduction]
+           [org.jgrapht.alg.lca NaiveLCAFinder]
+           [org.jgrapht.alg.shortestpath BellmanFordShortestPath DagAllPathsCounter
+            DijkstraShortestPath]
            [org.jgrapht.traverse BreadthFirstIterator DepthFirstIterator TopologicalOrderIterator]))
 
 (defn- valid-topological-order?
@@ -62,3 +64,48 @@
            (valid-topological-order? gr d-ts)
            (valid-topological-order? gr jg-ts)
            (= j-bfs j-dfs jg-bfs jg-dfs)))))
+
+(defspec dag-transitive-closure-and-reduction-match-jgrapht 60
+  (prop/for-all [gr (g/gen-dag 1 12 25 (gen/return 1))]
+    (let [d           (dag/from-graph! gr)
+          j-tc        (dag/transitive-closure d)
+          j-tr        (dag/transitive-reduction d)
+          jg-tc       (bridge/jaal->jgrapht gr)
+          jg-tr       (bridge/jaal->jgrapht gr)
+          _           (.closeSimpleDirectedGraph TransitiveClosure/INSTANCE jg-tc)
+          _           (.reduce TransitiveReduction/INSTANCE jg-tr)
+          j-tc-edges  (set (for [[u nbrs] (:out-edges (dag/to-graph j-tc)) v (keys nbrs)] [u v]))
+          jg-tc-edges (set (for [e (.edgeSet jg-tc)] [(.getEdgeSource jg-tc e) (.getEdgeTarget jg-tc e)]))
+          j-tr-edges  (set (for [[u nbrs] (:out-edges (dag/to-graph j-tr)) v (keys nbrs)] [u v]))
+          jg-tr-edges (set (for [e (.edgeSet jg-tr)] [(.getEdgeSource jg-tr e) (.getEdgeTarget jg-tr e)]))]
+      (and (dag/dag? j-tc)
+           (dag/dag? j-tr)
+           (= j-tc-edges jg-tc-edges)
+           (= j-tr-edges jg-tr-edges)))))
+
+(defspec dag-shortest-path-and-semiring-match-jgrapht 60
+  (prop/for-all [gr (g/gen-dag 2 12 28 (gen/choose -10 20))]
+    (let [d     (dag/from-graph! gr)
+          jg    (bridge/jaal->jgrapht gr)
+          src   0
+          dst   (dec (jaal/order gr))
+          j-sp  (dag/shortest-path d src dst)
+          jg-sp (.getPath (BellmanFordShortestPath. jg) src dst)
+          ;; Also verify max-product reliability semiring against -log(p) Dijkstra in JGraphT
+          prob-edges (for [[u nbrs] (:out-edges gr) [v w] nbrs]
+                       [u v (/ (double (+ 11 w)) 32.0)])
+          prob-dag   (dag/from-edges! prob-edges)
+          log-g      (jaal/from-edges :directed
+                                      (for [[u v p] prob-edges]
+                                        [u v (- (Math/log p))]))
+          jg-log     (bridge/jaal->jgrapht log-g)
+          rel-sp     (dag/shortest-path prob-dag src dst {:zero 1.0 :add * :compare #(compare %2 %1)})
+          jg-rel     (when (and (.containsVertex jg-log src) (.containsVertex jg-log dst))
+                       (.getPath (DijkstraShortestPath. jg-log) src dst))]
+      (and (if (nil? jg-sp)
+             (nil? j-sp)
+             (and (some? j-sp) (bridge/approx= (:weight j-sp) (.getWeight jg-sp))))
+           (if (nil? jg-rel)
+             (nil? rel-sp)
+             (and (some? rel-sp)
+                  (bridge/approx= (:weight rel-sp) (Math/exp (- (.getWeight jg-rel))) 1e-5)))))))

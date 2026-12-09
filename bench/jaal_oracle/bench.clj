@@ -11,6 +11,7 @@
             [jaal.centrality :as cent]
             [jaal.connectivity :as conn]
             [jaal.core :as jaal]
+            [jaal.dag :as dag]
             [jaal.flow :as flow]
             [jaal.generator.classic :as classic]
             [jaal.mst :as mst]
@@ -20,13 +21,13 @@
   (:import [java.util HashMap Iterator]
            [java.util.function Function]
            [org.jgrapht Graph]
-           [org.jgrapht.alg.connectivity GabowStrongConnectivityInspector]
+           [org.jgrapht.alg.connectivity BiconnectivityInspector GabowStrongConnectivityInspector]
            [org.jgrapht.alg.flow DinicMFImpl EdmondsKarpMFImpl]
            [org.jgrapht.alg.flow.mincost CapacityScalingMinimumCostFlow
             MinimumCostFlowProblem$MinimumCostFlowProblemImpl]
            [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
            [org.jgrapht.alg.scoring PageRank]
-           [org.jgrapht.alg.shortestpath DijkstraShortestPath]
+           [org.jgrapht.alg.shortestpath AllDirectedPaths DijkstraShortestPath]
            [org.jgrapht.alg.spanning KruskalMinimumSpanningTree PrimMinimumSpanningTree]
            [org.jgrapht.graph DefaultDirectedWeightedGraph DefaultWeightedEdge SimpleWeightedGraph]
            [org.jgrapht.traverse BreadthFirstIterator DepthFirstIterator TopologicalOrderIterator]))
@@ -154,6 +155,12 @@
                      (reduce (fn [g [u v c k]] (jaal/add-edge g u v {:capacity c :cost k})) g0 (:edges mcf-net)))
         grid-10x10 (classic/grid-2d 10 10)
         grid-edges (vec (for [[u nbrs] (:out-edges grid-10x10) [v w] nbrs :when (< u v)] [u v w]))
+        grid6-edges (vec (for [r (range 6)
+                               c (range 6)
+                               [dr dc] [[0 1] [1 0]]
+                               :let [nr (+ r dr) nc (+ c dc)]
+                               :when (and (< nr 6) (< nc 6))]
+                           [(+ (* r 6) c) (+ (* nr 6) nc) 1]))
 
         j-2k       (jaal/from-edges :directed edges-2k)
         jg-2k      (build-jgrapht true edges-2k)
@@ -166,6 +173,8 @@
         j-flow     (jaal/from-edges :directed flow-edges)
         jg-flow    (build-jgrapht true flow-edges)
         jg-grid    (build-jgrapht false grid-edges)
+        j-grid6    (jaal/from-edges :directed grid6-edges)
+        jg-grid6   (build-jgrapht true grid6-edges)
 
         rows
         [["from-edges (5k V, 20k E)"
@@ -187,6 +196,16 @@
          ["scc (2k V, 10k E)"
           #(count (conn/tarjan j-2k))
           #(.size (.stronglyConnectedSets (GabowStrongConnectivityInspector. jg-2k)))]
+         ["condensation (2k V, 10k E)"
+          #(dag/order (:dag (conn/condensation j-2k)))
+          #(.size (.vertexSet (.getCondensation (GabowStrongConnectivityInspector. jg-2k))))]
+         ["biconnected-comps (1k V, 8k E)"
+          #(count (conn/biconnected-components j-1k-u))
+          #(count (filter (fn [b] (pos? (.size (.edgeSet b))))
+                          (.getBlocks (BiconnectivityInspector. jg-1k-u))))]
+         ["all-simple-paths (6x6 grid)"
+          #(count (pf/all-simple-paths j-grid6 0 35))
+          #(.size (.getAllPaths (AllDirectedPaths. jg-grid6) 0 35 true nil))]
          ["topsort (2k V, 10k E DAG)"
           #(count (trav/topological-sort j-dag))
           #(count-iter (TopologicalOrderIterator. jg-dag))]
