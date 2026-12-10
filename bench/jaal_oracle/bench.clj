@@ -9,8 +9,10 @@
      clojure -M:bench dinic pagerank simplex"
   (:require [clojure.string :as str]
             [jaal.centrality :as cent]
+            [jaal.community :as comm]
             [jaal.connectivity :as conn]
             [jaal.core :as jaal]
+            [jaal.csr :as csr]
             [jaal.dag :as dag]
             [jaal.flow :as flow]
             [jaal.generator.classic :as classic]
@@ -20,13 +22,13 @@
             [jaal.traversal :as trav])
   (:import [java.util HashMap Iterator]
            [java.util.function Function]
-           [org.jgrapht Graph]
+           [org.jgrapht Graph GraphMetrics]
            [org.jgrapht.alg.connectivity BiconnectivityInspector GabowStrongConnectivityInspector]
            [org.jgrapht.alg.flow DinicMFImpl EdmondsKarpMFImpl]
            [org.jgrapht.alg.flow.mincost CapacityScalingMinimumCostFlow
             MinimumCostFlowProblem$MinimumCostFlowProblemImpl]
            [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
-           [org.jgrapht.alg.scoring PageRank]
+           [org.jgrapht.alg.scoring Coreness PageRank]
            [org.jgrapht.alg.shortestpath AllDirectedPaths DijkstraShortestPath]
            [org.jgrapht.alg.spanning KruskalMinimumSpanningTree PrimMinimumSpanningTree]
            [org.jgrapht.graph DefaultDirectedWeightedGraph DefaultWeightedEdge SimpleWeightedGraph]
@@ -163,14 +165,19 @@
                            [(+ (* r 6) c) (+ (* nr 6) nc) 1]))
 
         j-2k       (jaal/from-edges :directed edges-2k)
+        c-2k       (csr/from-graph j-2k)
         jg-2k      (build-jgrapht true edges-2k)
         j-dag      (jaal/from-edges :directed dag-edges)
+        c-dag      (csr/from-graph j-dag)
         jg-dag     (build-jgrapht true dag-edges)
         j-1k-u     (jaal/from-edges :undirected edges-1k-u)
+        c-1k-u     (csr/from-graph j-1k-u)
         jg-1k-u    (build-jgrapht false edges-1k-u)
         j-1k-d     (jaal/from-edges :directed edges-1k-d)
+        c-1k-d     (csr/from-graph j-1k-d)
         jg-1k-d    (build-jgrapht true edges-1k-d)
         j-flow     (jaal/from-edges :directed flow-edges)
+        c-flow     (csr/from-graph j-flow)
         jg-flow    (build-jgrapht true flow-edges)
         jg-grid    (build-jgrapht false grid-edges)
         j-grid6    (jaal/from-edges :directed grid6-edges)
@@ -179,71 +186,108 @@
         rows
         [["from-edges (5k V, 20k E)"
           #(jaal/edge-count (jaal/from-edges :directed edges-5k))
+          #(csr/edge-count (csr/from-edges :directed 5000 edges-5k))
           #(.size (.edgeSet (build-jgrapht true edges-5k)))]
          ["bfs (2k V, 10k E)"
           #(count (trav/bfs j-2k 0))
+          #(count (trav/bfs c-2k 0))
           #(count-iter (BreadthFirstIterator. jg-2k 0))]
          ["dfs (2k V, 10k E)"
           #(count (trav/dfs j-2k 0))
+          #(count (trav/dfs c-2k 0))
           #(count-iter (DepthFirstIterator. jg-2k 0))]
          ["dijkstra (2k V, early hit)"
           #(:weight (pf/dijkstra j-2k 0 1999))
+          #(long (:weight (pf/dijkstra c-2k 0 1999)))
           #(long (.getWeight (.getPath (DijkstraShortestPath. jg-2k) 0 1999)))]
          ["dijkstra-all (2k V, SSSP)"
           #(count (pf/single-source-distances j-2k 0))
+          #(count (pf/single-source-distances c-2k 0))
           #(let [sp (.getPaths (DijkstraShortestPath. jg-2k) 0)]
              (count (filter (fn [v] (Double/isFinite (.getWeight sp v))) (.vertexSet jg-2k))))]
          ["scc (2k V, 10k E)"
           #(count (conn/tarjan j-2k))
+          #(count (conn/tarjan c-2k))
           #(.size (.stronglyConnectedSets (GabowStrongConnectivityInspector. jg-2k)))]
          ["condensation (2k V, 10k E)"
           #(dag/order (:dag (conn/condensation j-2k)))
+          #(dag/order (:dag (conn/condensation c-2k)))
           #(.size (.vertexSet (.getCondensation (GabowStrongConnectivityInspector. jg-2k))))]
          ["biconnected-comps (1k V, 8k E)"
           #(count (conn/biconnected-components j-1k-u))
+          #(count (conn/biconnected-components c-1k-u))
           #(count (filter (fn [b] (pos? (.size (.edgeSet b))))
                           (.getBlocks (BiconnectivityInspector. jg-1k-u))))]
          ["all-simple-paths (6x6 grid)"
           #(count (pf/all-simple-paths j-grid6 0 35))
+          nil
           #(.size (.getAllPaths (AllDirectedPaths. jg-grid6) 0 35 true nil))]
          ["topsort (2k V, 10k E DAG)"
           #(count (trav/topological-sort j-dag))
+          #(count (trav/topological-sort c-dag))
           #(count-iter (TopologicalOrderIterator. jg-dag))]
+         ["core-numbers (1k V, 8k E)"
+          #(count (conn/core-numbers j-1k-u))
+          #(count (conn/core-numbers c-1k-u))
+          #(.size (.getScores (Coreness. jg-1k-u)))]
+         ["bridges+ap (1k V, 8k E)"
+          #(count (:bridges (conn/bridges-and-articulation-points j-1k-u)))
+          #(count (:bridges (conn/bridges-and-articulation-points c-1k-u)))
+          #(.size (.getBridges (BiconnectivityInspector. jg-1k-u)))]
+         ["triangles (1k V, 8k E)"
+          #(comm/count-triangles j-1k-u)
+          #(comm/count-triangles c-1k-u)
+          #(GraphMetrics/getNumberOfTriangles jg-1k-u)]
          ["kruskal-mst (1k V, 8k E)"
           #(:total-weight (mst/kruskal j-1k-u))
+          nil
           #(long (.getWeight (.getSpanningTree (KruskalMinimumSpanningTree. jg-1k-u))))]
          ["prim-mst (1k V, 8k E)"
           #(:total-weight (mst/prim j-1k-u))
+          nil
           #(long (.getWeight (.getSpanningTree (PrimMinimumSpanningTree. jg-1k-u))))]
          ["edmonds-karp (202 V, ~600 E)"
           #(:max-flow (flow/edmonds-karp j-flow 0 201))
+          nil
           #(long (.getMaximumFlowValue (EdmondsKarpMFImpl. jg-flow) 0 201))]
          ["dinic (202 V, ~600 E)"
           #(:max-flow (flow/dinic j-flow 0 201))
+          #(long (:max-flow (flow/dinic c-flow 0 201)))
           #(long (.getMaximumFlowValue (DinicMFImpl. jg-flow) 0 201))]
          ["network-simplex (122 V, 336 E)"
           #(:cost (flow/network-simplex j-mcf))
+          nil
           #(solve-jgrapht-mcf mcf-net)]
          ["pagerank (1k V, 8k E, 20it)"
           #(count (cent/pagerank j-1k-d {:damping 0.85 :max-iterations 20 :tolerance 1e-4}))
+          #(count (cent/pagerank c-1k-d {:damping 0.85 :max-iterations 20 :tolerance 1e-4}))
           #(.size (.getScores (PageRank. jg-1k-d 0.85 20 1e-4)))]
          ["planar? true (10x10 grid)"
           #(prop/planar? grid-10x10)
+          nil
           #(.isPlanar (BoyerMyrvoldPlanarityInspector. jg-grid))]]
         selected (cond->> rows
                    (seq filters)
-                   (filter (fn [[label _ _]]
+                   (filter (fn [[label _ _ _]]
                              (let [lc (str/lower-case label)]
                                (some #(str/includes? lc %) filters)))))]
-    (println (str "\nJaal vs JGraphT 1.5.3 — Clojure " (clojure-version) " / JVM " (System/getProperty "java.version")))
-    (println (format "%-32s | %10s | %10s | %11s | %s" "Benchmark" "jaal (ms)" "JGraphT" "Ratio" "Checks"))
-    (println (apply str (repeat 88 "-")))
-    (doseq [[label fj fjg] selected]
+    (println (str "\nJaal (Graph & CSRGraph) vs JGraphT 1.5.3 — Clojure " (clojure-version) " / JVM " (System/getProperty "java.version")))
+    (println (format "%-30s | %9s | %9s | %9s | %12s | %s"
+                     "Benchmark" "Graph ms" "CSR ms" "JGraphT" "Best vs JGT" "Checks"))
+    (println (apply str (repeat 102 "-")))
+    (doseq [[label fj fc fjg] selected]
       (let [[tj cj]   (bench-one fj)
+            [tc cc]   (when fc (bench-one fc))
             [tjg cjg] (bench-one fjg)
-            ratio     (if (<= tj tjg)
-                        (format "jaal %.2fx" (/ tjg tj))
-                        (format "JGT %.2fx" (/ tj tjg)))]
-        (println (format "%-32s | %10.3f | %10.3f | %11s | %s / %s"
-                         label tj tjg ratio cj cjg))
+            best-t    (if tc (min tj tc) tj)
+            best-lbl  (if (and tc (<= tc tj)) "CSR" "jaal")
+            ratio     (if (<= best-t tjg)
+                        (format "%s %.2fx" best-lbl (/ tjg best-t))
+                        (format "JGT %.2fx" (/ best-t tjg)))]
+        (println (format "%-30s | %9.3f | %9s | %9.3f | %12s | %s%s / %s"
+                         label tj
+                         (if tc (format "%.3f" tc) "—")
+                         tjg ratio cj
+                         (if cc (str "/" cc) "")
+                         cjg))
         (flush)))))

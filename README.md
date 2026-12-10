@@ -14,6 +14,7 @@ Keeping this suite in a dedicated companion repository keeps `jaal` **100% zero-
 | `jaal-oracle.property-transform-oracle-test` | Bipartiteness, Directed Cyclicity, Eulerian Circuits (`HierholzerEulerianCycle`), Chordality, Maximal Cliques & Max Clique (`PivotBronKerbosch`), Exact / DSatur / Greedy Coloring (`BrownBacktrackColoring`, `SaturationDegreeColoring`), Planarity, Planar Embedding & Euler's Formula (Left-Right vs `BoyerMyrvoldPlanarityInspector`), VF2 Isomorphism, Transitive Closure & Reduction, Line Graphs |
 | `jaal-oracle.analytics-oracle-test` | PageRank, Eigenvector, Katz, Closeness, Harmonic, Betweenness, Edge Betweenness, Diameter / Radius / Eccentricity (`GraphMeasurer`), Local & Global Clustering Coefficients, Transitivity, Triangle Counts (`GraphMetrics`), Modularity (`UndirectedModularityMeasurer`) |
 | `jaal-oracle.dag-traversal-oracle-test` | DAG Lowest Common Ancestors (`NaiveLCAFinder`), DAG Path Counting (`DagAllPathsCounter`), DAG Shortest Path & Semiring Reliability, DAG Transitive Closure & Reduction, Topological Sort (`TopologicalOrderIterator`), BFS & DFS Reachability |
+| `jaal-oracle.csr-oracle-test` | `jaal.csr/CSRGraph` fast paths: BFS, DFS, Dijkstra, SSSP, Connected Components, Tarjan & Kosaraju SCCs, Bridges & Articulation Points, K-Core / Coreness, Dinic / Edmonds-Karp / Push-Relabel, s-t Min-Cut, Stoer-Wagner, PageRank, Triangles, Clustering Coefficients, Transitivity, Modularity |
 
 ## Usage
 
