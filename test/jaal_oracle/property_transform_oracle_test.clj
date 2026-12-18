@@ -13,7 +13,8 @@
   (:import [org.jgrapht.alg TransitiveClosure TransitiveReduction]
            [org.jgrapht.alg.clique PivotBronKerboschCliqueFinder]
            [org.jgrapht.alg.color BrownBacktrackColoring SaturationDegreeColoring]
-           [org.jgrapht.alg.cycle ChordalityInspector CycleDetector HierholzerEulerianCycle]
+           [org.jgrapht.alg.cycle ChordalityInspector CycleDetector
+            HierholzerEulerianCycle JohnsonSimpleCycles]
            [org.jgrapht.alg.isomorphism VF2GraphIsomorphismInspector]
            [org.jgrapht.alg.partition BipartitePartitioning]
            [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
@@ -31,6 +32,27 @@
     (let [jg (bridge/jaal->jgrapht gr)]
       (= (property/cyclic? gr)
          (.detectCycles (CycleDetector. jg))))))
+
+(defn- canonical-cycle
+  [c]
+  (let [n   (count c)
+        idx (loop [i 1 best 0]
+              (if (< i n)
+                (if (neg? (compare (nth c i) (nth c best)))
+                  (recur (inc i) i)
+                  (recur (inc i) best))
+                best))]
+    (into (subvec c idx) (subvec c 0 idx))))
+
+(defspec simple-cycles-match-jgrapht-johnson 60
+  (prop/for-all [gr (g/gen-simple-graph :directed 1 8 18 (gen/return 1))]
+    (let [jg     (bridge/jaal->jgrapht gr)
+          j-cs   (property/simple-cycles gr)
+          jg-cs  (.findSimpleCycles (JohnsonSimpleCycles. jg))
+          j-set  (set (map canonical-cycle j-cs))
+          jg-set (set (map #(canonical-cycle (vec %)) jg-cs))]
+      (and (= (count j-cs) (count j-set))
+           (= j-set jg-set)))))
 
 (defspec eulerian-circuit-matches-jgrapht 80
   (prop/for-all [gr (g/gen-connected-undirected 2 14 25 (gen/return 1))]

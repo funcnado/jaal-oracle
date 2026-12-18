@@ -44,6 +44,18 @@
                      (not (contains? j-sssp v)))))
                (keys (:nodes gr)))))))
 
+(defn- valid-negative-cycle?
+  [gr {:keys [nodes weight]}]
+  (and (vector? nodes)
+       (>= (count nodes) 2)
+       (= (first nodes) (peek nodes))
+       (= (count (butlast nodes)) (count (set (butlast nodes))))
+       (every? (fn [[u v]] (jaal/has-edge? gr u v))
+               (partition 2 1 nodes))
+       (let [w-sum (reduce + 0 (map (fn [[u v]] (get-in gr [:out-edges u v]))
+                                    (partition 2 1 nodes)))]
+         (and (bridge/approx= w-sum weight) (neg? weight)))))
+
 (defspec bellman-ford-and-negative-cycles-match-jgrapht 80
   (prop/for-all [gr (g/gen-simple-graph :directed 2 12 28 (gen/choose -8 20))]
     (let [jg     (bridge/jaal->jgrapht gr)
@@ -51,14 +63,19 @@
           dst    (dec (jaal/order gr))
           j-bf   (pf/bellman-ford gr src dst)
           j-neg? (pf/negative-cycle? gr src)
+          j-nc   (pf/negative-cycle gr src)
           jg-res (try
                    [:ok (.getPath (BellmanFordShortestPath. jg) src dst)]
                    (catch NegativeCycleDetectedException _
                      [:neg-cycle nil]))]
       (if (= :neg-cycle (first jg-res))
-        (and (true? j-neg?) (= :negative-cycle j-bf))
+        (and (true? j-neg?)
+             (= :negative-cycle j-bf)
+             (some? j-nc)
+             (valid-negative-cycle? gr j-nc))
         (let [jg-path (second jg-res)]
           (and (false? j-neg?)
+               (nil? j-nc)
                (if (nil? jg-path)
                  (nil? j-bf)
                  (and (map? j-bf)
@@ -91,13 +108,17 @@
     (let [jg      (bridge/jaal->jgrapht gr)
           j-fw    (pf/floyd-warshall gr)
           j-jn    (pf/johnson gr)
+          j-nc    (pf/negative-cycle gr)
           jg-neg? (try
                     (.getPathWeight (JohnsonShortestPaths. jg) 0 0)
                     false
                     (catch NegativeCycleDetectedException _ true))]
       (if jg-neg?
-        (and (= :negative-cycle j-fw) (= :negative-cycle j-jn))
-        (and (map? j-fw) (map? j-jn))))))
+        (and (= :negative-cycle j-fw)
+             (= :negative-cycle j-jn)
+             (some? j-nc)
+             (valid-negative-cycle? gr j-nc))
+        (and (map? j-fw) (map? j-jn) (nil? j-nc))))))
 
 (defspec yen-k-shortest-paths-match-jgrapht 60
   (prop/for-all [gr (g/gen-simple-graph :directed 3 10 25 (gen/choose 1 20))
