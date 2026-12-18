@@ -11,10 +11,12 @@
             [jaal.property :as property]
             [jaal.transform :as tx])
   (:import [org.jgrapht.alg TransitiveClosure TransitiveReduction]
-           [org.jgrapht.alg.clique PivotBronKerboschCliqueFinder]
-           [org.jgrapht.alg.color BrownBacktrackColoring SaturationDegreeColoring]
+           [org.jgrapht.alg.clique ChordalGraphMaxCliqueFinder PivotBronKerboschCliqueFinder]
+           [org.jgrapht.alg.color BrownBacktrackColoring ChordalGraphColoring
+            SaturationDegreeColoring SmallestDegreeLastColoring]
            [org.jgrapht.alg.cycle ChordalityInspector CycleDetector
             HierholzerEulerianCycle JohnsonSimpleCycles]
+           [org.jgrapht.alg.independentset ChordalGraphIndependentSetFinder]
            [org.jgrapht.alg.isomorphism VF2GraphIsomorphismInspector]
            [org.jgrapht.alg.partition BipartitePartitioning]
            [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
@@ -71,9 +73,24 @@
 
 (defspec chordality-matches-jgrapht 80
   (prop/for-all [gr (g/gen-simple-graph :undirected 1 14 30 (gen/return 1))]
-    (let [jg (bridge/jaal->jgrapht gr)]
-      (= (property/chordal? gr)
-         (.isChordal (ChordalityInspector. jg))))))
+    (let [jg      (bridge/jaal->jgrapht gr)
+          j-ch?   (property/chordal? gr)
+          jg-ch?  (.isChordal (ChordalityInspector. jg))]
+      (and (= j-ch? jg-ch?)
+           (if j-ch?
+             (let [j-col  (property/chordal-coloring gr)
+                   jg-col (.getColoring (ChordalGraphColoring. jg))
+                   j-clq  (property/chordal-max-clique gr)
+                   jg-clq (.getClique (ChordalGraphMaxCliqueFinder. jg))
+                   j-mis  (property/chordal-max-independent-set gr)
+                   jg-mis (.getIndependentSet (ChordalGraphIndependentSetFinder. jg))]
+               (and (property/valid-coloring? gr (:colors j-col))
+                    (= (:chromatic-number j-col) (.getNumberColors jg-col))
+                    (= (count j-clq) (count jg-clq))
+                    (= (count j-mis) (count jg-mis))))
+             (and (nil? (property/chordal-coloring gr))
+                  (nil? (property/chordal-max-clique gr))
+                  (nil? (property/chordal-max-independent-set gr))))))))
 
 (defspec maximal-cliques-match-jgrapht 60
   (prop/for-all [gr (g/gen-simple-graph :undirected 1 12 28 (gen/return 1))]
@@ -92,16 +109,21 @@
     (let [jg      (bridge/jaal->jgrapht gr)
           j-exact (property/coloring-exact gr)
           j-dsat  (property/coloring-dsatur gr)
+          j-sdl   (property/coloring-sdl gr)
           j-grd   (property/coloring-greedy gr)
           jg-cn   (.getChromaticNumber (BrownBacktrackColoring. jg))
-          jg-dsat (.getNumberColors (.getColoring (SaturationDegreeColoring. jg)))]
+          jg-dsat (.getNumberColors (.getColoring (SaturationDegreeColoring. jg)))
+          jg-sdl  (.getNumberColors (.getColoring (SmallestDegreeLastColoring. jg)))]
       (and (= (:chromatic-number j-exact) jg-cn)
            (property/valid-coloring? gr (:colors j-exact))
            (property/valid-coloring? gr (:colors j-dsat))
+           (property/valid-coloring? gr (:colors j-sdl))
            (property/valid-coloring? gr (:colors j-grd))
            (>= (:chromatic-number j-dsat) jg-cn)
+           (>= (:chromatic-number j-sdl) jg-cn)
            (>= (:chromatic-number j-grd) jg-cn)
-           (>= jg-dsat jg-cn)))))
+           (>= jg-dsat jg-cn)
+           (>= jg-sdl jg-cn)))))
 
 (defspec planarity-left-right-matches-boyer-myrvold 120
   (prop/for-all [gr (g/gen-simple-graph :undirected 1 16 36 (gen/return 1))]
