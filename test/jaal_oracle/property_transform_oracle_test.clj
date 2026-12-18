@@ -10,12 +10,13 @@
             [jaal.core :as jaal]
             [jaal.property :as property]
             [jaal.transform :as tx])
-  (:import [org.jgrapht.alg TransitiveClosure TransitiveReduction]
+  (:import [org.jgrapht GraphMetrics]
+           [org.jgrapht.alg TransitiveClosure TransitiveReduction]
            [org.jgrapht.alg.clique ChordalGraphMaxCliqueFinder PivotBronKerboschCliqueFinder]
            [org.jgrapht.alg.color BrownBacktrackColoring ChordalGraphColoring
             SaturationDegreeColoring SmallestDegreeLastColoring]
            [org.jgrapht.alg.cycle ChordalityInspector CycleDetector
-            HierholzerEulerianCycle JohnsonSimpleCycles]
+            HierholzerEulerianCycle JohnsonSimpleCycles PatonCycleBase]
            [org.jgrapht.alg.independentset ChordalGraphIndependentSetFinder]
            [org.jgrapht.alg.isomorphism VF2GraphIsomorphismInspector]
            [org.jgrapht.alg.partition BipartitePartitioning]
@@ -55,6 +56,31 @@
           jg-set (set (map #(canonical-cycle (vec %)) jg-cs))]
       (and (= (count j-cs) (count j-set))
            (= j-set jg-set)))))
+
+(defspec cycle-basis-and-girth-match-jgrapht 80
+  (prop/for-all [[kind gr] (gen/bind (gen/elements [:undirected :directed])
+                                     (fn [k]
+                                       (gen/tuple (gen/return k)
+                                                  (g/gen-simple-graph k 1 14 28 (gen/return 1)))))]
+    (let [jg      (bridge/jaal->jgrapht gr)
+          j-girth (property/girth gr)
+          jg-g    (GraphMetrics/getGirth jg)
+          girth-ok? (if (= jg-g Integer/MAX_VALUE)
+                      (nil? j-girth)
+                      (= j-girth jg-g))]
+      (and girth-ok?
+           (if (= kind :undirected)
+             (let [j-basis  (property/cycle-basis gr)
+                   jg-basis (.getCycles (.getCycleBasis (PatonCycleBase. jg)))]
+               (and (= (count j-basis) (count jg-basis))
+                    (every? (fn [cyc]
+                              (let [k (count cyc)]
+                                (and (>= k 3)
+                                     (= k (count (set cyc)))
+                                     (every? #(jaal/has-edge? gr (nth cyc %) (nth cyc (mod (inc %) k)))
+                                             (range k)))))
+                            j-basis)))
+             true)))))
 
 (defspec eulerian-circuit-matches-jgrapht 80
   (prop/for-all [gr (g/gen-connected-undirected 2 14 25 (gen/return 1))]
