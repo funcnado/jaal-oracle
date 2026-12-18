@@ -12,6 +12,7 @@
             [jaal.connectivity :as conn]
             [jaal.csr :as csr]
             [jaal.flow :as flow]
+            [jaal.link-prediction :as lp]
             [jaal.pathfinding :as pf]
             [jaal.traversal :as trav])
   (:import [org.jgrapht GraphMetrics]
@@ -20,6 +21,12 @@
            [org.jgrapht.alg.connectivity BiconnectivityInspector ConnectivityInspector
             GabowStrongConnectivityInspector KosarajuStrongConnectivityInspector]
            [org.jgrapht.alg.flow DinicMFImpl EdmondsKarpMFImpl PushRelabelMFImpl]
+           [org.jgrapht.alg.linkprediction AdamicAdarIndexLinkPrediction
+            CommonNeighborsLinkPrediction HubDepressedIndexLinkPrediction
+            HubPromotedIndexLinkPrediction JaccardCoefficientLinkPrediction
+            LeichtHolmeNewmanIndexLinkPrediction LinkPredictionIndexNotWellDefinedException
+            PreferentialAttachmentLinkPrediction ResourceAllocationIndexLinkPrediction
+            SaltonIndexLinkPrediction SorensenIndexLinkPrediction]
            [org.jgrapht.alg.scoring ClusteringCoefficient Coreness PageRank]
            [org.jgrapht.alg.shortestpath DijkstraShortestPath]
            [org.jgrapht.traverse BreadthFirstIterator DepthFirstIterator]))
@@ -145,3 +152,58 @@
            (if (pos? (count (.edgeSet jg)))
              (bridge/approx= j-mod jg-mod 1e-5)
              true)))))
+
+(defn- jgt-predict-safe
+  [alg u v]
+  (try
+    (.predict alg u v)
+    (catch LinkPredictionIndexNotWellDefinedException _
+      ::undefined)))
+
+(defspec link-prediction-all-indices-match-jgrapht 60
+  (prop/for-all [gr (g/gen-simple-graph :undirected 3 16 40 (gen/return 1))]
+    (let [c      (csr/from-graph gr)
+          jg     (bridge/jaal->jgrapht gr)
+          ns     (vec (csr/nodes c))
+          jg-cn  (CommonNeighborsLinkPrediction. jg)
+          jg-jac (JaccardCoefficientLinkPrediction. jg)
+          jg-aa  (AdamicAdarIndexLinkPrediction. jg)
+          jg-ra  (ResourceAllocationIndexLinkPrediction. jg)
+          jg-pa  (PreferentialAttachmentLinkPrediction. jg)
+          jg-sal (SaltonIndexLinkPrediction. jg)
+          jg-sor (SorensenIndexLinkPrediction. jg)
+          jg-hpi (HubPromotedIndexLinkPrediction. jg)
+          jg-hdi (HubDepressedIndexLinkPrediction. jg)
+          jg-lhn (LeichtHolmeNewmanIndexLinkPrediction. jg)
+          check  (fn [jaal-val jgt-val]
+                   (if (= ::undefined jgt-val)
+                     (bridge/approx= jaal-val 0.0 1e-9)
+                     (bridge/approx= jaal-val jgt-val 1e-9)))]
+      (every?
+       (fn [u]
+         (every?
+          (fn [v]
+            (if (= u v)
+              true
+              (let [dv (csr/out-degree c v)]
+                (and (check (lp/common-neighbors c u v) (jgt-predict-safe jg-cn u v))
+                     (check (lp/jaccard c u v) (jgt-predict-safe jg-jac u v))
+                     (check (lp/adamic-adar c u v) (jgt-predict-safe jg-aa u v))
+                     (check (lp/resource-allocation c u v) (jgt-predict-safe jg-ra u v))
+                     (check (lp/preferential-attachment c u v) (jgt-predict-safe jg-pa u v))
+                     (check (lp/salton c u v) (jgt-predict-safe jg-sal u v))
+                     (check (lp/sorensen c u v) (jgt-predict-safe jg-sor u v))
+                     (check (lp/hub-promoted c u v) (jgt-predict-safe jg-hpi u v))
+                     (check (lp/hub-depressed c u v) (jgt-predict-safe jg-hdi u v))
+                     ;; Note: JGraphT 1.5.3 has a precedence bug in LeichtHolmeNewmanIndexLinkPrediction
+                     ;; computing `(cn / du) * dv` instead of `cn / (du * dv)`.
+                     (let [jgt-lhn (jgt-predict-safe jg-lhn u v)]
+                       (if (= ::undefined jgt-lhn)
+                         (bridge/approx= (lp/leicht-holme-newman c u v) 0.0 1e-9)
+                         (bridge/approx= (lp/leicht-holme-newman c u v)
+                                         (/ jgt-lhn (double (* dv dv)))
+                                         1e-9)))
+                     (bridge/approx= (lp/adamic-adar gr u v) (lp/adamic-adar c u v) 1e-9)
+                     (bridge/approx= (lp/jaccard gr u v) (lp/jaccard c u v) 1e-9)))))
+          ns))
+       ns))))

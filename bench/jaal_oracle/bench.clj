@@ -16,6 +16,7 @@
             [jaal.dag :as dag]
             [jaal.flow :as flow]
             [jaal.generator.classic :as classic]
+            [jaal.link-prediction :as lp]
             [jaal.mst :as mst]
             [jaal.pathfinding :as pf]
             [jaal.property :as prop]
@@ -27,6 +28,7 @@
            [org.jgrapht.alg.flow DinicMFImpl EdmondsKarpMFImpl]
            [org.jgrapht.alg.flow.mincost CapacityScalingMinimumCostFlow
             MinimumCostFlowProblem$MinimumCostFlowProblemImpl]
+           [org.jgrapht.alg.linkprediction AdamicAdarIndexLinkPrediction]
            [org.jgrapht.alg.planar BoyerMyrvoldPlanarityInspector]
            [org.jgrapht.alg.scoring Coreness PageRank]
            [org.jgrapht.alg.shortestpath AllDirectedPaths DijkstraShortestPath]
@@ -182,6 +184,8 @@
         jg-grid    (build-jgrapht false grid-edges)
         j-grid6    (jaal/from-edges :directed grid6-edges)
         jg-grid6   (build-jgrapht true grid6-edges)
+        lp-pairs   (vec (for [u (range 100) v (range (inc u) 200) :when (not= u v)] [u v]))
+        jg-aa      (AdamicAdarIndexLinkPrediction. jg-1k-u)
 
         rows
         [["from-edges (5k V, 20k E)"
@@ -238,6 +242,10 @@
           #(comm/count-triangles j-1k-u)
           #(comm/count-triangles c-1k-u)
           #(GraphMetrics/getNumberOfTriangles jg-1k-u)]
+         ["adamic-adar (1k V, 15k pairs)"
+          #(long (reduce (fn [s [u v]] (+ s (lp/adamic-adar j-1k-u u v))) 0.0 lp-pairs))
+          #(long (reduce (fn [s [u v]] (+ s (lp/adamic-adar c-1k-u u v))) 0.0 lp-pairs))
+          #(long (reduce (fn [s [u v]] (+ s (.predict jg-aa u v))) 0.0 lp-pairs))]
          ["kruskal-mst (1k V, 8k E)"
           #(:total-weight (mst/kruskal j-1k-u))
           nil
